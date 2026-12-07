@@ -203,3 +203,8 @@ These were measured on a 10-core machine with `go test -bench=. -benchmem` again
 | `BenchmarkCircuitBreaker` | ~42,500,000 ops/s | 22 ns | 0 B | 0 |
 
 The limiter and the breaker don't allocate at all on the hot path. Nearly all of the pass-through cost is in `httputil.ReverseProxy` itself.
+
+## Trade-offs and what's next
+
+- **Rate limits and breaker state are per instance.** Everything lives in memory, which is why it's fast and needs no other services. The catch is that three proxy instances with a limit of 100 rps each let a client through at up to 300 rps. Global limits would need shared state such as Redis, and I haven't added it yet.
+- **No WebSockets or gRPC yet.** HTTP/1.1 and HTTP/2 (both h2c and TLS) work. Proxying `Upgrade` requests for WebSockets and passing gRPC trailers through are next on the list.
