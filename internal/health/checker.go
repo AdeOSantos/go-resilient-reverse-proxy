@@ -98,7 +98,7 @@ func (c *Checker) probe(ctx context.Context, url string) error {
 	if err != nil {
 		return err
 	}
-	req.Header.Set("User-Agent", "aegisproxy-healthcheck")
+	req.Header.Set("User-Agent", "go-resilient-reverse-proxy-healthcheck")
 	resp, err := c.Client.Do(req)
 	if err != nil {
 		return err
