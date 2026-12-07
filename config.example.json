@@ -1,0 +1,30 @@
+{
+  "listen_addr": ":8080",
+  "admin_addr": "127.0.0.1:9090",
+  "drain_timeout": "15s",
+  "trust_x_forwarded_for": false,
+  "rate_limit": {
+    "requests_per_second": 100,
+    "burst": 200,
+    "cleanup_interval": "1m"
+  },
+  "circuit_breaker": {
+    "failure_threshold": 5,
+    "cooldown_period": "10s",
+    "half_open_max_probes": 2
+  },
+  "routes": [
+    {
+      "path_prefix": "/api/v1/orders",
+      "balancer": "p2c",
+      "health_check_path": "/healthz",
+      "health_check_interval": "5s",
+      "unhealthy_threshold": 3,
+      "timeout": "2s",
+      "upstreams": [
+        "http://10.0.1.10:8081",
+        "http://10.0.1.11:8081"
+      ]
+    }
+  ]
+}
