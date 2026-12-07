@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"context"
 	"io"
 	"log/slog"
 	"net/http"
@@ -281,6 +282,30 @@ func TestRouteTimeoutGives504(t *testing.T) {
 	}
 	if el := time.Since(start); el > time.Second {
 		t.Fatalf("took %v, timeout was not enforced", el)
+	}
+}
+
+func TestClientCancelDoesNotTripBreaker(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	defer up.Close()
+
+	cfg := baseConfig(up.URL)
+	cfg.CircuitBreaker.FailureThreshold = 1
+	h, m := newHandler(t, cfg)
+
+	for i := 0; i < 3; i++ {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+		req := httptest.NewRequest("GET", "/", nil).WithContext(ctx)
+		h.ServeHTTP(httptest.NewRecorder(), req)
+		cancel()
+	}
+	if st := h.Upstreams()[0].Breaker; st != "closed" {
+		t.Fatalf("breaker is %s after client cancellations", st)
+	}
+	if m.ClientCanceled.Load() != 3 {
+		t.Fatalf("client_canceled = %d", m.ClientCanceled.Load())
 	}
 }
 

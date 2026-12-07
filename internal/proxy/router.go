@@ -211,19 +211,25 @@ func (h *Handler) newBackend(raw string, rc config.Route, bc config.CircuitBreak
 
 type trustKey struct{}
 
+// errRouteTimeout is set as the cause when a route's timeout fires, so the
+// error handler can tell "upstream too slow" apart from "client gave up".
+var errRouteTimeout = errors.New("route timeout")
+
 // upstreamError turns transport failures into status codes. The default
 // handler always answers 502, which would count a client hanging up as an
 // upstream failure and could trip the breaker on a healthy backend.
 func (h *Handler) upstreamError(upstream string) func(http.ResponseWriter, *http.Request, error) {
 	return func(w http.ResponseWriter, r *http.Request, err error) {
 		switch {
-		case errors.Is(r.Context().Err(), context.Canceled):
-			h.metrics.ClientCanceled.Add(1)
-			w.WriteHeader(StatusClientClosedRequest)
-		case errors.Is(err, context.DeadlineExceeded):
+		case context.Cause(r.Context()) == errRouteTimeout:
 			h.metrics.UpstreamErrors.Add(1)
 			h.log.Warn("upstream timed out", "upstream", upstream, "path", r.URL.Path)
 			http.Error(w, "upstream timed out", http.StatusGatewayTimeout)
+		case r.Context().Err() != nil:
+			// The context ended but not because of our timeout, so the
+			// client went away (disconnected or hit its own deadline).
+			h.metrics.ClientCanceled.Add(1)
+			w.WriteHeader(StatusClientClosedRequest)
 		default:
 			h.metrics.UpstreamErrors.Add(1)
 			h.log.Warn("upstream request failed", "upstream", upstream, "path", r.URL.Path, "err", err)
@@ -300,7 +306,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// 4. Forward.
 	b.inFlight.Add(1)
-	ctx, cancel := context.WithTimeout(r.Context(), rt.timeout)
+	ctx, cancel := context.WithTimeoutCause(r.Context(), rt.timeout, errRouteTimeout)
 	if s.trustXFF {
 		ctx = context.WithValue(ctx, trustKey{}, true)
 	}
