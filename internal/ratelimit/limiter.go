@@ -11,6 +11,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -264,22 +265,52 @@ func fnv1a(s string) uint32 {
 	return h
 }
 
-// ClientIP picks the key to rate limit a request by. With trustForwarded set
-// it uses the first address in X-Forwarded-For, which is only safe when a
-// trusted load balancer in front of the proxy sets that header. Otherwise it
-// uses the TCP peer address.
+// ClientIP picks the key to rate limit a request by.
+//
+// By default that's the TCP peer address. With trustForwarded set it uses the
+// last address in X-Forwarded-For instead: the one our own load balancer
+// appended. Everything to the left of it was sent by the client and can be
+// anything, so using the first entry would let a client pick a fresh key for
+// every request and walk straight past the limiter. This assumes exactly one
+// trusted proxy hop in front of us.
+//
+// IPv6 clients are keyed by their /64. A single host usually gets a whole
+// /64, so keying on the full address would let it rotate through billions of
+// addresses, dodging the limit and filling memory with buckets.
 func ClientIP(r *http.Request, trustForwarded bool) string {
 	if trustForwarded {
-		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-			first, _, _ := strings.Cut(xff, ",")
-			if ip := strings.TrimSpace(first); ip != "" {
-				return ip
+		if v := r.Header.Values("X-Forwarded-For"); len(v) > 0 {
+			last := v[len(v)-1]
+			if i := strings.LastIndexByte(last, ','); i >= 0 {
+				last = last[i+1:]
+			}
+			if key, ok := ipKey(strings.TrimSpace(last)); ok {
+				return key
 			}
 		}
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
-		return r.RemoteAddr
+		host = r.RemoteAddr
+	}
+	if key, ok := ipKey(host); ok {
+		return key
 	}
 	return host
+}
+
+func ipKey(s string) (string, bool) {
+	addr, err := netip.ParseAddr(s)
+	if err != nil {
+		return "", false
+	}
+	addr = addr.Unmap() // ::ffff:1.2.3.4 is just 1.2.3.4
+	if addr.Is4() {
+		return addr.String(), true
+	}
+	prefix, err := addr.WithZone("").Prefix(64)
+	if err != nil {
+		return "", false
+	}
+	return prefix.String(), true
 }

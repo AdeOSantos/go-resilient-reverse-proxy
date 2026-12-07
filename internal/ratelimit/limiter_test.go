@@ -249,22 +249,55 @@ func TestNoLeakUnderIPFlood(t *testing.T) {
 func TestClientIP(t *testing.T) {
 	r := httptest.NewRequest("GET", "/", nil)
 	r.RemoteAddr = "192.0.2.7:51234"
-	r.Header.Set("X-Forwarded-For", "203.0.113.9, 10.0.0.1")
+	// The client sent the first entry, our load balancer appended the last.
+	r.Header.Set("X-Forwarded-For", "203.0.113.9, 198.51.100.4")
 
 	if got := ClientIP(r, false); got != "192.0.2.7" {
 		t.Errorf("untrusted: got %q, want the peer address", got)
 	}
-	if got := ClientIP(r, true); got != "203.0.113.9" {
-		t.Errorf("trusted: got %q, want first XFF entry", got)
+	if got := ClientIP(r, true); got != "198.51.100.4" {
+		t.Errorf("trusted: got %q, want the entry our load balancer added", got)
+	}
+
+	// Several header lines: the last line holds what our proxy added.
+	r.Header.Set("X-Forwarded-For", "1.1.1.1")
+	r.Header.Add("X-Forwarded-For", "2.2.2.2, 198.51.100.4")
+	if got := ClientIP(r, true); got != "198.51.100.4" {
+		t.Errorf("multi-line XFF: got %q", got)
+	}
+
+	r.Header.Set("X-Forwarded-For", "not-an-ip")
+	if got := ClientIP(r, true); got != "192.0.2.7" {
+		t.Errorf("garbage XFF: got %q, want fallback to peer", got)
 	}
 
 	r.Header.Del("X-Forwarded-For")
 	if got := ClientIP(r, true); got != "192.0.2.7" {
 		t.Errorf("no XFF: got %q", got)
 	}
-	r.RemoteAddr = "[2001:db8::1]:443"
-	if got := ClientIP(r, false); got != "2001:db8::1" {
-		t.Errorf("ipv6: got %q", got)
+
+	r.RemoteAddr = "[::ffff:192.0.2.9]:443"
+	if got := ClientIP(r, false); got != "192.0.2.9" {
+		t.Errorf("v4-mapped: got %q", got)
+	}
+}
+
+// Rotating through addresses inside one /64 must not get a client new buckets.
+func TestClientIPGroupsIPv6By64(t *testing.T) {
+	keys := map[string]bool{}
+	for _, a := range []string{"[2001:db8:1:2::1]:1", "[2001:db8:1:2:dead:beef:0:9]:1", "[2001:db8:1:2:ffff::]:1"} {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.RemoteAddr = a
+		keys[ClientIP(r, false)] = true
+	}
+	if len(keys) != 1 || !keys["2001:db8:1:2::/64"] {
+		t.Fatalf("keys = %v, want one 2001:db8:1:2::/64 bucket", keys)
+	}
+
+	r := httptest.NewRequest("GET", "/", nil)
+	r.RemoteAddr = "[2001:db8:1:3::1]:1"
+	if ClientIP(r, false) == "2001:db8:1:2::/64" {
+		t.Fatal("a different /64 shared the bucket")
 	}
 }
 
