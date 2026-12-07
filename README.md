@@ -42,3 +42,58 @@ Every request goes through the same four steps, in this order:
 ```
 
 None of these steps takes a global lock, so the pipeline doesn't serialize under load.
+
+## The pieces
+
+### Rate limiter
+
+The limiter keys on the client IP. It reads `X-Forwarded-For` first and falls back to `RemoteAddr`. Clients are spread across shards using FNV-1a hashing, and each bucket's counters are atomic, so concurrent clients don't wait on each other.
+
+It uses a sliding-window approximation that weights the previous window against the current one. A plain fixed window lets a client send a full burst at the end of one window and another right after it rolls over. The sliding window closes that gap.
+
+Bucket memory is reclaimed by a background reaper on a `time.Ticker` that removes stale buckets. Without it, a flood of unique IPs would make memory grow forever.
+
+A rejected request gets a `429` with `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `Retry-After` headers.
+
+### Circuit breaker
+
+This is the usual three-state breaker. State changes happen through `atomic.CompareAndSwapInt32`, so no mutex is needed:
+
+- **Closed**: traffic flows normally. Consecutive 5xx responses and timeouts increment a failure counter.
+- **Open**: once the counter reaches the threshold, requests fail straight away with a `503` and never touch the network.
+- **Half-open**: after the cooldown, a few probe requests are let through. If they succeed the breaker closes again. If any of them fails it opens again.
+
+### Transport and connection pooling
+
+`http.DefaultTransport`'s defaults are too conservative for a proxy. The most important one is `MaxIdleConnsPerHost`, which defaults to 2, so under load you keep opening new TCP and TLS connections to the same backend. The custom transport raises that limit and the idle timeout so upstream connections stay warm.
+
+Other things the transport does:
+
+- Copy buffers (32KB) come from a `sync.Pool` through `httputil.BufferPool`, so each request doesn't allocate its own and GC pauses stay flat.
+- Each hop has its own timeouts (`ResponseHeaderTimeout`, `TLSHandshakeTimeout`).
+- If the client disconnects, the upstream request is cancelled through its context instead of running to completion for nobody.
+
+### Health checks and load balancing
+
+Health checks come in two kinds:
+
+- **Active**: background workers send `HEAD` or `GET /healthz` to every backend at a configurable interval. A backend that fails N checks in a row is taken out of rotation until it recovers.
+- **Passive**: the circuit breaker also feeds back into the balancer, so a backend that starts failing on real traffic is ejected right away, without waiting for the next health tick.
+
+Two balancing strategies are available:
+
+- **Round-robin**: an atomic counter that steps through the healthy backends in turn.
+- **Power of two choices (P2C)**: pick two healthy backends at random and send the request to the one with fewer in-flight requests. It's cheap and does noticeably better than round-robin when backends respond at different speeds.
+
+### Hot reload and graceful shutdown
+
+On `SIGHUP` the proxy reads and validates the config file, then builds a new immutable routing snapshot. That snapshot is swapped in with an `atomic.Pointer`. Requests already in flight finish on the old snapshot and new requests use the new one. If the new config doesn't validate, the old one stays active.
+
+On `SIGTERM` or `SIGINT` the proxy stops accepting connections and cancels the background workers (health checks and the reaper) through their context. It then calls `server.Shutdown` and waits up to `drain_timeout` for in-flight requests to finish.
+
+### Observability
+
+The admin server listens on `:9090` and isn't exposed with the main listener.
+
+- Atomic counters (`atomic.Uint64`) track total requests, 2xx/4xx/5xx counts, active connections, rate-limit rejections and breaker state changes.
+- `net/http/pprof` is mounted at `/debug/pprof/`, so you can take heap, goroutine and CPU profiles while the proxy is under real load.
