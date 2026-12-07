@@ -44,6 +44,11 @@ type Config struct {
 	AdminAddr    string   `json:"admin_addr"`
 	DrainTimeout Duration `json:"drain_timeout"`
 
+	// TLSCertFile and TLSKeyFile turn on TLS for the main listener. With TLS,
+	// clients that support HTTP/2 get it automatically.
+	TLSCertFile string `json:"tls_cert_file"`
+	TLSKeyFile  string `json:"tls_key_file"`
+
 	// TrustForwardedFor makes the rate limiter key on the first address in
 	// X-Forwarded-For. Only turn this on when the proxy sits behind a load
 	// balancer you control, otherwise clients can pick their own key.
@@ -176,6 +181,10 @@ func (c *Config) Validate() error {
 
 	if c.DrainTimeout.Duration < 0 {
 		add("drain_timeout must not be negative")
+	}
+
+	if (c.TLSCertFile == "") != (c.TLSKeyFile == "") {
+		add("tls_cert_file and tls_key_file must be set together")
 	}
 
 	rl := c.RateLimit

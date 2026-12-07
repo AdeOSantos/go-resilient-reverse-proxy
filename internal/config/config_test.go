@@ -126,6 +126,10 @@ func TestLoadRejectsBadInput(t *testing.T) {
 			  "routes": [{"path_prefix": "/", "upstreams": ["http://a:1"]}]}`,
 			"burst must be <=",
 		},
+		"tls half configured": {
+			`{"tls_cert_file": "cert.pem", "routes": [{"path_prefix": "/", "upstreams": ["http://a:1"]}]}`,
+			"must be set together",
+		},
 		"bad health method": {
 			`{"routes": [{"path_prefix": "/", "upstreams": ["http://a:1"],
 			  "health_check_path": "/h", "health_check_method": "POST"}]}`,

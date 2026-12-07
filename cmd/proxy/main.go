@@ -86,10 +86,16 @@ func run() error {
 	}
 
 	serveErr := make(chan error, 2)
-	go func() { serveErr <- srv.Serve(ln) }()
+	go func() {
+		if cfg.TLSCertFile != "" {
+			serveErr <- srv.ServeTLS(ln, cfg.TLSCertFile, cfg.TLSKeyFile)
+			return
+		}
+		serveErr <- srv.Serve(ln)
+	}()
 	go func() { serveErr <- admin.Serve(adminLn) }()
 	log.Info("aegisproxy started", "listen", ln.Addr().String(), "admin", adminLn.Addr().String(),
-		"routes", len(cfg.Routes))
+		"tls", cfg.TLSCertFile != "", "routes", len(cfg.Routes))
 
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM)
