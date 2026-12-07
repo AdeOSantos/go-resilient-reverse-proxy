@@ -48,7 +48,9 @@ None of these steps takes a lock. Each request reads the current config snapshot
 
 ### Rate limiter
 
-The limiter keys on the client's IP, which by default is the TCP peer address. If you set `trust_x_forwarded_for`, it uses the first address in `X-Forwarded-For` instead. Only turn that on when a load balancer you control sits in front of the proxy, because otherwise any client can send a made-up header and get a fresh bucket for every request.
+The limiter keys on the client's IP, which by default is the TCP peer address. If you set `trust_x_forwarded_for`, it uses the **last** address in `X-Forwarded-For` instead, which is the one your own load balancer appended. Anything to the left of that came from the client and can say whatever it likes. Only turn the option on when exactly one load balancer you control sits in front of the proxy.
+
+IPv6 clients are grouped by their /64. A single host usually owns a whole /64, so keying on the full address would let it rotate through addresses to dodge the limit and fill memory with buckets.
 
 **The algorithm.** You configure `requests_per_second` and `burst`. The limiter turns those into windows that are `burst / rate` seconds long, each allowing up to `burst` requests. For example, `rate=100, burst=200` means 2 second windows with 200 requests each. That averages out to 100 req/s while a quiet client can still send a quick burst.
 
@@ -118,6 +120,8 @@ The admin server listens on `admin_addr`, which defaults to `127.0.0.1:9090`, so
 | `GET /upstreams` | each upstream with its route, health, breaker state and in-flight count |
 | `GET /healthz` | `ok`, for the proxy's own liveness check |
 | `/debug/pprof/` | the standard `net/http/pprof` handlers (heap, goroutines, CPU profile, trace) |
+
+The admin endpoints have no authentication. If `admin_addr` isn't a loopback address, the proxy logs a warning at startup.
 
 All the counters are `atomic.Uint64` or `atomic.Int64` values, so recording a request never takes a lock. Logs use `log/slog`, as text by default or as JSON with `-log-json`.
 
@@ -220,6 +224,7 @@ A few notes on these fields:
 
 - **Rate limiting** is off when `requests_per_second` is `0`. If you leave `burst` out, it defaults to the rate.
 - **Routes** match on whole path segments, so `/api` matches `/api` and `/api/users` but not `/apiary`. When several routes match, the longest prefix wins. The path is forwarded unchanged.
+- **Paths must be canonical.** Requests whose path contains `.` or `..` segments or doubled slashes get a `400`, including encoded forms like `%2e%2e`. Without this check, `/public/../admin` would match the `/public` route, and the upstream would resolve it to `/admin`.
 - **TLS** is on when both `tls_cert_file` and `tls_key_file` are set. Clients that support HTTP/2 get it automatically.
 - **Health checks** only run for routes that set `health_check_path`.
 
@@ -264,4 +269,5 @@ Some context for reading these:
 - **Rate limits and breaker state are per instance.** Everything lives in memory, which is why it's fast and needs no other services. The catch is that three proxy instances with a limit of 100 rps each let a client through at up to 300 rps. Global limits would need shared state such as Redis, and I haven't added it yet.
 - **State resets on reload.** Carrying breaker and health state across reloads for upstreams that didn't change would be a nice improvement.
 - **No gRPC yet.** gRPC needs HTTP/2 all the way to the upstream, including h2c for plain-text backends, and trailers passed through. WebSockets already work, and the route timeout is skipped for upgraded connections so they aren't cut off.
+- **No connection cap and no WebSocket idle timeout.** Slow clients are limited by `ReadHeaderTimeout` and the route timeout, but there's no ceiling on open connections. In production you'd also want a connection limit at the load balancer or OS level.
 - **Metrics are JSON, not Prometheus.** That was deliberate, to keep the standard-library-only rule. The text exposition format would be easy to add.
