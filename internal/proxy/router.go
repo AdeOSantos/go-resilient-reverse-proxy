@@ -3,10 +3,12 @@
 package proxy
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -306,7 +308,17 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// 4. Forward.
 	b.inFlight.Add(1)
-	ctx, cancel := context.WithTimeoutCause(r.Context(), rt.timeout, errRouteTimeout)
+	var ctx context.Context
+	var cancel context.CancelFunc
+	if isUpgrade(r) {
+		// A WebSocket lives far longer than any sensible request timeout,
+		// and ReverseProxy tears the tunnel down when the context ends. The
+		// handshake is still bounded by the transport's
+		// ResponseHeaderTimeout.
+		ctx, cancel = context.WithCancel(r.Context())
+	} else {
+		ctx, cancel = context.WithTimeoutCause(r.Context(), rt.timeout, errRouteTimeout)
+	}
 	if s.trustXFF {
 		ctx = context.WithValue(ctx, trustKey{}, true)
 	}
@@ -320,6 +332,22 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// slot would leak.
 	code := rec.status()
 	b.breaker.Report(ticket, code < 500 || code == StatusClientClosedRequest)
+}
+
+func isUpgrade(r *http.Request) bool {
+	return r.Header.Get("Upgrade") != "" &&
+		httpHeaderHasToken(r.Header.Values("Connection"), "upgrade")
+}
+
+func httpHeaderHasToken(values []string, token string) bool {
+	for _, v := range values {
+		for _, part := range strings.Split(v, ",") {
+			if strings.EqualFold(strings.TrimSpace(part), token) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // UpstreamStatus describes one backend, for the admin endpoint.
@@ -380,6 +408,17 @@ func (r *statusRecorder) status() int {
 		return http.StatusOK
 	}
 	return r.code
+}
+
+// Hijack is used by ReverseProxy when it switches protocols (WebSockets).
+// It writes the 101 straight onto the raw connection without calling
+// WriteHeader, so the status is recorded here instead.
+func (r *statusRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	conn, brw, err := http.NewResponseController(r.ResponseWriter).Hijack()
+	if err == nil && r.code == 0 {
+		r.code = http.StatusSwitchingProtocols
+	}
+	return conn, brw, err
 }
 
 // Unwrap lets http.ResponseController (used by ReverseProxy for flushing)

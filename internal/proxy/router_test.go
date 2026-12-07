@@ -1,9 +1,11 @@
 package proxy
 
 import (
+	"bufio"
 	"context"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -507,4 +509,61 @@ func BenchmarkProxyPassThrough(b *testing.B) {
 			}
 		}
 	})
+}
+
+// A protocol upgrade (WebSockets) has to survive past the route timeout and
+// pass bytes both ways once switched.
+func TestUpgradeTunnelOutlivesRouteTimeout(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Upgrade") != "echo" {
+			http.Error(w, "upgrade required", http.StatusUpgradeRequired)
+			return
+		}
+		conn, brw, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer conn.Close()
+		brw.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: echo\r\nConnection: Upgrade\r\n\r\n")
+		brw.Flush()
+		io.Copy(conn, brw) // echo until the client closes
+	}))
+	defer up.Close()
+
+	cfg := baseConfig(up.URL)
+	cfg.Routes[0].Timeout.Duration = 50 * time.Millisecond
+	h, m := newHandler(t, cfg)
+	front := httptest.NewServer(h)
+	defer front.Close()
+
+	conn, err := net.Dial("tcp", front.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(3 * time.Second))
+	io.WriteString(conn, "GET /ws HTTP/1.1\r\nHost: x\r\nUpgrade: echo\r\nConnection: Upgrade\r\n\r\n")
+
+	br := bufio.NewReader(conn)
+	resp, err := http.ReadResponse(br, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusSwitchingProtocols {
+		t.Fatalf("status %d, want 101", resp.StatusCode)
+	}
+
+	time.Sleep(150 * time.Millisecond) // well past the 50ms route timeout
+	io.WriteString(conn, "ping\n")
+	line, err := br.ReadString('\n')
+	if err != nil {
+		t.Fatalf("tunnel closed early: %v", err)
+	}
+	if line != "ping\n" {
+		t.Fatalf("echo = %q", line)
+	}
+
+	conn.Close()
+	waitFor(t, func() bool { return m.Status1xx.Load() == 1 })
 }
