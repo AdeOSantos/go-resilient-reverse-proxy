@@ -1,4 +1,4 @@
-// Command proxy runs AegisProxy.
+// Command proxy runs go-resilient-reverse-proxy.
 //
 //	proxy -config config.json
 //
@@ -28,7 +28,7 @@ import (
 
 func main() {
 	if err := run(); err != nil {
-		fmt.Fprintln(os.Stderr, "aegisproxy:", err)
+		fmt.Fprintln(os.Stderr, "go-resilient-reverse-proxy:", err)
 		os.Exit(1)
 	}
 }
@@ -100,7 +100,7 @@ func run() error {
 		serveErr <- srv.Serve(ln)
 	}()
 	go func() { serveErr <- admin.Serve(adminLn) }()
-	log.Info("aegisproxy started", "listen", ln.Addr().String(), "admin", adminLn.Addr().String(),
+	log.Info("proxy started", "listen", ln.Addr().String(), "admin", adminLn.Addr().String(),
 		"tls", cfg.TLSCertFile != "", "routes", len(cfg.Routes))
 
 	sigs := make(chan os.Signal, 1)
