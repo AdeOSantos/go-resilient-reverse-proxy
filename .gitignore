@@ -1,6 +1,6 @@
 # build output
 /bin/
-/aegisproxy
+/go-resilient-reverse-proxy
 
 # test / profiling artifacts
 *.test

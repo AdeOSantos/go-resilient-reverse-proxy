@@ -1,4 +1,4 @@
-BINARY := aegisproxy
+BINARY := go-resilient-reverse-proxy
 CONFIG ?= config.example.json
 
 .PHONY: all build run test race bench vet cover clean
