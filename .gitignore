@@ -1,0 +1,15 @@
+# build output
+/bin/
+/aegisproxy
+
+# test / profiling artifacts
+*.test
+*.out
+*.prof
+coverage.html
+
+# editors
+.idea/
+.vscode/
+*.swp
+.DS_Store
