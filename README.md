@@ -1,4 +1,4 @@
-# AegisProxy
+# go-resilient-reverse-proxy
 
 A small Layer 7 reverse proxy written in Go, using nothing but the standard library.
 
@@ -167,8 +167,8 @@ You'll need Go 1.23 or newer.
 git clone https://github.com/AdeOSantos/go-resilient-reverse-proxy.git
 cd go-resilient-reverse-proxy
 
-make build                      # builds bin/aegisproxy
-./bin/aegisproxy -config config.example.json
+make build                      # builds bin/go-resilient-reverse-proxy
+./bin/go-resilient-reverse-proxy -config config.example.json
 ```
 
 The example config points at `10.0.1.x` addresses, so change `upstreams` to something that's running locally. The quickest way to try it is with two throwaway servers:
@@ -233,10 +233,10 @@ A few notes on these fields:
 Edit the file, then send the process a `SIGHUP`:
 
 ```bash
-kill -HUP $(pgrep -x aegisproxy)
+kill -HUP $(pidof go-resilient-reverse-proxy)
 ```
 
-`pgrep -x` matches the exact binary name, so it won't find a process started with `go run`.
+Use `pidof` rather than `pgrep -x`. Linux cuts process names off at 15 characters, so `pgrep -x` never matches this binary. Neither will find a process started with `go run`, so build the binary first.
 
 ## Testing
 
