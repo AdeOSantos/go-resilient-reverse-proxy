@@ -97,3 +97,30 @@ The admin server listens on `:9090` and isn't exposed with the main listener.
 
 - Atomic counters (`atomic.Uint64`) track total requests, 2xx/4xx/5xx counts, active connections, rate-limit rejections and breaker state changes.
 - `net/http/pprof` is mounted at `/debug/pprof/`, so you can take heap, goroutine and CPU profiles while the proxy is under real load.
+
+## Layout
+
+```text
+.
+├── cmd/
+│   └── proxy/
+│       └── main.go              # entrypoint, signals, graceful shutdown
+├── internal/
+│   ├── breaker/
+│   │   ├── breaker.go           # 3-state circuit breaker
+│   │   └── breaker_test.go      # state transitions + race tests
+│   ├── config/
+│   │   └── config.go            # config parsing + atomic swap
+│   ├── health/
+│   │   └── checker.go           # active health prober
+│   ├── proxy/
+│   │   ├── balancer.go          # round-robin and P2C
+│   │   ├── router.go            # ReverseProxy wrapper, buffer pool
+│   │   └── transport.go         # tuned RoundTripper
+│   └── ratelimit/
+│       ├── limiter.go           # sharded sliding-window limiter + reaper
+│       └── limiter_test.go      # concurrency + leak tests
+├── config.example.json
+├── Makefile
+└── README.md
+```
