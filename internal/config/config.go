@@ -97,6 +97,10 @@ const (
 	// maxWindowCount is the largest burst the rate limiter can track. Its
 	// bucket state is packed into one uint64 and each counter gets 20 bits.
 	maxWindowCount = 1<<20 - 1
+
+	// maxCounter caps thresholds that end up in int32 atomics. Anything near
+	// it is a typo, and a huge value would wrap around to negative.
+	maxCounter = 1_000_000
 )
 
 // Load reads, parses, fills in defaults and validates the file at path.
@@ -204,14 +208,14 @@ func (c *Config) Validate() error {
 	}
 
 	cb := c.CircuitBreaker
-	if cb.FailureThreshold < 1 {
-		add("circuit_breaker.failure_threshold must be >= 1")
+	if cb.FailureThreshold < 1 || cb.FailureThreshold > maxCounter {
+		add("circuit_breaker.failure_threshold must be between 1 and %d", maxCounter)
 	}
 	if cb.CooldownPeriod.Duration <= 0 {
 		add("circuit_breaker.cooldown_period must be positive")
 	}
-	if cb.HalfOpenMaxProbes < 1 {
-		add("circuit_breaker.half_open_max_probes must be >= 1")
+	if cb.HalfOpenMaxProbes < 1 || cb.HalfOpenMaxProbes > maxCounter {
+		add("circuit_breaker.half_open_max_probes must be between 1 and %d", maxCounter)
 	}
 
 	if len(c.Routes) == 0 {
@@ -252,8 +256,8 @@ func (c *Config) Validate() error {
 			if r.HealthCheckMethod != http.MethodGet && r.HealthCheckMethod != http.MethodHead {
 				add("%s.health_check_method must be GET or HEAD", where)
 			}
-			if r.UnhealthyThreshold < 1 {
-				add("%s.unhealthy_threshold must be >= 1", where)
+			if r.UnhealthyThreshold < 1 || r.UnhealthyThreshold > maxCounter {
+				add("%s.unhealthy_threshold must be between 1 and %d", where, maxCounter)
 			}
 		}
 	}

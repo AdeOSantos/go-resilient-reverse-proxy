@@ -130,6 +130,11 @@ func TestLoadRejectsBadInput(t *testing.T) {
 			`{"tls_cert_file": "cert.pem", "routes": [{"path_prefix": "/", "upstreams": ["http://a:1"]}]}`,
 			"must be set together",
 		},
+		"absurd threshold": {
+			`{"circuit_breaker": {"failure_threshold": 99999999999},
+			  "routes": [{"path_prefix": "/", "upstreams": ["http://a:1"]}]}`,
+			"failure_threshold must be between 1 and",
+		},
 		"bad health method": {
 			`{"routes": [{"path_prefix": "/", "upstreams": ["http://a:1"],
 			  "health_check_path": "/h", "health_check_method": "POST"}]}`,

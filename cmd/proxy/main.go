@@ -85,6 +85,12 @@ func run() error {
 		return err
 	}
 
+	if !isLoopback(adminLn.Addr()) {
+		log.Warn("admin server is reachable from the network and has no authentication; "+
+			"pprof and metrics are exposed. Bind admin_addr to 127.0.0.1 unless that's intended",
+			"admin", adminLn.Addr().String())
+	}
+
 	serveErr := make(chan error, 2)
 	go func() {
 		if cfg.TLSCertFile != "" {
@@ -180,4 +186,9 @@ func adminMux(m *metrics.Metrics, h *proxy.Handler) *http.ServeMux {
 	mux.HandleFunc("/debug/pprof/symbol", pprof.Symbol)
 	mux.HandleFunc("/debug/pprof/trace", pprof.Trace)
 	return mux
+}
+
+func isLoopback(a net.Addr) bool {
+	tcp, ok := a.(*net.TCPAddr)
+	return ok && tcp.IP.IsLoopback()
 }
