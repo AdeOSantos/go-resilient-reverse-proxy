@@ -124,3 +124,62 @@ The admin server listens on `:9090` and isn't exposed with the main listener.
 ├── Makefile
 └── README.md
 ```
+
+## Getting started
+
+You'll need Go 1.23 or newer.
+
+```bash
+git clone https://github.com/AdeOSantos/go-resilient-reverse-proxy.git
+cd go-resilient-reverse-proxy
+
+go run ./cmd/proxy -config config.example.json
+```
+
+### Config
+
+This is the example config. Durations use Go's duration format (`"5s"`, `"1m"`, and so on).
+
+```json
+{
+  "listen_addr": ":8080",
+  "admin_addr": ":9090",
+  "drain_timeout": "15s",
+  "rate_limit": {
+    "requests_per_second": 100,
+    "burst": 200,
+    "cleanup_interval": "1m"
+  },
+  "circuit_breaker": {
+    "failure_threshold": 5,
+    "cooldown_period": "10s",
+    "half_open_max_probes": 2
+  },
+  "routes": [
+    {
+      "path_prefix": "/api/v1/orders",
+      "health_check_path": "/healthz",
+      "health_check_interval": "5s",
+      "timeout": "2s",
+      "upstreams": [
+        "http://10.0.1.10:8081",
+        "http://10.0.1.11:8081"
+      ]
+    }
+  ]
+}
+```
+
+### Reloading config
+
+Edit the file, then send the process a `SIGHUP`:
+
+```bash
+go build -o aegisproxy ./cmd/proxy
+./aegisproxy -config config.example.json &
+
+# later, after editing the config
+kill -HUP $(pgrep aegisproxy)
+```
+
+`pgrep` needs a built binary with that name to find. It won't match a process started with `go run`.
