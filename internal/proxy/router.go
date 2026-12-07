@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"path"
 	"sort"
 	"strconv"
 	"strings"
@@ -249,6 +250,20 @@ func (s *snapshot) match(path string) *route {
 	return nil
 }
 
+// isCleanPath reports whether p is absolute and already in canonical form: no
+// "." or ".." segments and no doubled slashes. It looks at the decoded path,
+// so percent-encoded variants like %2e%2e and ..%2f are caught as well.
+func isCleanPath(p string) bool {
+	if p == "" || p[0] != '/' {
+		return false
+	}
+	c := path.Clean(p)
+	if c != "/" && strings.HasSuffix(p, "/") {
+		c += "/" // Clean drops a trailing slash, which is harmless
+	}
+	return c == p
+}
+
 // pathHasPrefix matches on whole path segments, so /api matches /api and
 // /api/users but not /apiary.
 func pathHasPrefix(path, prefix string) bool {
@@ -284,7 +299,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// 2. Route and pick a backend.
+	// 2. Route and pick a backend. Only canonical paths get routed:
+	//    net/http doesn't clean paths for a custom handler, so without this
+	//    "/public/../admin" (or "/public/%2e%2e/admin") would match the
+	//    /public route and the upstream would resolve it to /admin.
+	if !isCleanPath(r.URL.Path) {
+		http.Error(rec, "bad request path", http.StatusBadRequest)
+		return
+	}
 	rt := s.match(r.URL.Path)
 	if rt == nil {
 		http.Error(rec, "no route", http.StatusNotFound)

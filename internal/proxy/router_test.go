@@ -445,6 +445,60 @@ func TestStreamingIsFlushed(t *testing.T) {
 	}
 }
 
+// Dot segments must not let a request escape its route's prefix. Sent over a
+// raw connection because Go's HTTP client would clean the path for us.
+func TestRejectsNonCanonicalPaths(t *testing.T) {
+	var hits atomic.Int32
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+	}))
+	defer up.Close()
+
+	cfg := baseConfig(up.URL)
+	cfg.Routes[0].PathPrefix = "/public"
+	h, _ := newHandler(t, cfg)
+	front := httptest.NewServer(h)
+	defer front.Close()
+
+	status := func(target string) int {
+		conn, err := net.Dial("tcp", front.Listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		io.WriteString(conn, "GET "+target+" HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+		resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+
+	for _, p := range []string{
+		"/public/../admin",
+		"/public/%2e%2e/admin",
+		"/public/%2E%2E/admin",
+		"/public/..%2fadmin",
+		"/public/./x",
+		"/public//x",
+		"/public/x/..",
+	} {
+		if code := status(p); code != http.StatusBadRequest {
+			t.Errorf("%s: status %d, want 400", p, code)
+		}
+	}
+	if n := hits.Load(); n != 0 {
+		t.Fatalf("%d non-canonical requests reached the upstream", n)
+	}
+
+	for _, p := range []string{"/public", "/public/", "/public/a/b/", "/public/a%2Fb", "/public/x?next=../y"} {
+		if code := status(p); code != http.StatusOK {
+			t.Errorf("%s: status %d, want 200", p, code)
+		}
+	}
+}
+
 func TestPathHasPrefix(t *testing.T) {
 	cases := []struct {
 		path, prefix string
